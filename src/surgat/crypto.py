@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import re
 import struct
 import time
 from dataclasses import dataclass
@@ -13,6 +14,12 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
     Ed25519PublicKey,
+)
+
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+VOLATILE_ANSIBLE_LINE_RE = re.compile(
+    r"^(?:Playbook run took |(?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)"
+    r"\s+\d{1,2}\s+\w+\s+\d{4}\s+)"
 )
 
 SSH_ED25519_KEY_TYPE = "ssh-ed25519"
@@ -210,14 +217,64 @@ def format_openssh_ed25519_pubkey(raw_pub: bytes, comment: str = "") -> str:
     return f"{SSH_ED25519_KEY_TYPE} {encoded}"
 
 
-def derive_smoke_challenge(session_id: str, pubkey_ssh: str, nonce: str) -> bytes:
-    """Derive a 32-byte SHA-256 WebAuthn challenge bound to (session_id, pubkey_ssh, nonce)."""
+def _derive_length_prefixed_sha256(*parts: str) -> bytes:
     hasher = hashlib.sha256()
-    for part in ("surgat:v1:smoke", session_id, pubkey_ssh, nonce):
+    for part in parts:
         encoded = part.encode("utf-8")
         hasher.update(struct.pack(">I", len(encoded)))
         hasher.update(encoded)
     return hasher.digest()
+
+
+def derive_smoke_challenge(session_id: str, pubkey_ssh: str, nonce: str) -> bytes:
+    """Derive a 32-byte SHA-256 WebAuthn challenge bound to (session_id, pubkey_ssh, nonce)."""
+    return _derive_length_prefixed_sha256("surgat:v1:smoke", session_id, pubkey_ssh, nonce)
+
+
+def derive_check_challenge(
+    job_id: str,
+    commit_sha: str,
+    scope: str,
+    pubkey_ssh: str,
+    nonce: str,
+) -> bytes:
+    """Derive Stage 1 (check) challenge bound to (job_id, commit_sha, scope, pubkey_1, nonce)."""
+    return _derive_length_prefixed_sha256(
+        "surgat:v1:check", job_id, commit_sha, scope, pubkey_ssh, nonce
+    )
+
+
+def derive_apply_challenge(
+    job_id: str,
+    commit_sha: str,
+    scope: str,
+    plan_hash: str,
+    pubkey_ssh: str,
+    nonce: str,
+) -> bytes:
+    """Derive Stage 2 (apply) challenge bound to (job_id, commit_sha, scope, plan_hash, pubkey)."""
+    return _derive_length_prefixed_sha256(
+        "surgat:v1:apply", job_id, commit_sha, scope, plan_hash, pubkey_ssh, nonce
+    )
+
+
+def normalize_diff(raw_diff: str) -> str:
+    """Deterministically normalize Ansible --check --diff output for plan_hash computation."""
+    cleaned = ANSI_ESCAPE_RE.sub("", raw_diff).replace("\r\n", "\n").replace("\r", "\n")
+    lines: list[str] = []
+    for line in cleaned.split("\n"):
+        stripped = line.rstrip()
+        if VOLATILE_ANSIBLE_LINE_RE.match(stripped):
+            continue
+        lines.append(stripped)
+    return "\n".join(lines).strip()
+
+
+def compute_plan_hash(commit_sha: str, scope: str, raw_diff: str) -> str:
+    """Compute canonical plan_hash = sha256(commit_sha || '\\n' || scope || '\\n' || diff)."""
+    normalized = normalize_diff(raw_diff)
+    digest = hashlib.sha256(f"{commit_sha}\n{scope}\n{normalized}".encode()).hexdigest()
+    return f"sha256:{digest}"
 
 
 def verify_ssh_cert(

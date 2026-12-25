@@ -13,9 +13,13 @@ import pytest
 from surgat.crypto import (
     CertPolicy,
     CertVerificationError,
+    compute_plan_hash,
+    derive_apply_challenge,
+    derive_check_challenge,
     derive_smoke_challenge,
     format_openssh_ed25519_pubkey,
     generate_ephemeral_ed25519,
+    normalize_diff,
     parse_openssh_ed25519_pubkey,
     verify_ssh_cert,
 )
@@ -100,6 +104,25 @@ def test_derive_smoke_challenge_binds_all_fields() -> None:
     assert base != derive_smoke_challenge("sess-2", "ssh-ed25519 AAAA", "nonce-1")
     assert base != derive_smoke_challenge("sess-1", "ssh-ed25519 BBBB", "nonce-1")
     assert base != derive_smoke_challenge("sess-1", "ssh-ed25519 AAAA", "nonce-2")
+
+
+def test_stage_challenges_and_plan_hash_determinism() -> None:
+    sha = "a" * 40
+    c1 = derive_check_challenge("job1", sha, "site", "ssh-ed25519 AAAA", "n1")
+    assert c1 != derive_check_challenge("job1", "b" * 40, "site", "ssh-ed25519 AAAA", "n1")
+
+    diff_a = (
+        "\x1b[33mchanged: [host1]\x1b[0m   \r\nPlaybook run took 0 days, 0 hours, 1 minutes\r\n"
+    )
+    diff_b = "changed: [host1]\nThursday 25 December 2026  12:34:56 +0000 (0:00:01.000)\n"
+    assert normalize_diff(diff_a) == normalize_diff(diff_b)
+    ph = compute_plan_hash(sha, "site", diff_a)
+    assert ph == compute_plan_hash(sha, "site", diff_b)
+    assert ph != compute_plan_hash(sha, "other", diff_a)
+
+    c2 = derive_apply_challenge("job1", sha, "site", ph, "ssh-ed25519 BBBB", "n2")
+    assert c2 != derive_apply_challenge("job1", sha, "site", "sha256:00", "ssh-ed25519 BBBB", "n2")
+    assert c2 != c1
 
 
 def test_verify_ssh_cert_accepts_valid_openssh_cert(tmp_path: Path) -> None:

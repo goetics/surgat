@@ -8,8 +8,10 @@ from pathlib import Path
 
 import uvicorn
 
+from surgat.config import load_config
 from surgat.crypto import CertPolicy, generate_ephemeral_ed25519
 from surgat.smoke import SmokeConfig, create_smoke_app
+from surgat.store import PersistentPasskeyStore
 
 
 def _load_ca_pubkey(ca_pubkey_arg: str | None) -> tuple[str, bool]:
@@ -62,10 +64,25 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to static web/ directory",
     )
 
+    enroll_p = subparsers.add_parser(
+        "enroll-token",
+        help="Mint a one-time passkey enrollment token in the SQLite passkey store",
+    )
+    enroll_p.add_argument("--config", type=Path, default=None, help="Path to surgat.toml")
+    enroll_p.add_argument("--label", default="operator", help="Passkey label (e.g. iPhone, Linux)")
+    enroll_p.add_argument("--ttl", type=int, default=600, help="Token TTL in seconds")
+
     args = parser.parse_args(argv)
+    if args.command == "enroll-token":
+        cfg = load_config(args.config)
+        store = PersistentPasskeyStore(cfg.server.data_dir / "state.db")
+        token = store.create_enroll_token(label=args.label, ttl_seconds=args.ttl)
+        print(token)
+        return 0
+
     if args.command == "smoke":
         ca_pubkey, allow_client_test_ca = _load_ca_pubkey(args.ca_pubkey)
-        cfg = SmokeConfig(
+        smoke_cfg = SmokeConfig(
             rp_id=args.rp_id,
             origin=args.origin,
             cert_policy=CertPolicy(
@@ -77,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
             web_dir=args.web_dir,
             allow_client_test_ca=allow_client_test_ca,
         )
-        app = create_smoke_app(cfg)
+        app = create_smoke_app(smoke_cfg)
         uvicorn.run(app, host=args.host, port=args.port)
         return 0
 

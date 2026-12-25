@@ -6,14 +6,14 @@
   "stack": "python",
   "prime_allowed": true,
   "prime_status": "unavailable",
-  "git_base_head": "c08292a",
-  "current_slice": "02-core-state-crypto-webauthn",
-  "last_verified_slice": "01-ios-webauthn-smoke",
+  "git_base_head": "90f032b",
+  "current_slice": "03-ephemeral-executor-sse",
+  "last_verified_slice": "02-core-state-crypto-webauthn",
   "completed_slices": [
-    "01-ios-webauthn-smoke"
+    "01-ios-webauthn-smoke",
+    "02-core-state-crypto-webauthn"
   ],
   "pending_slices": [
-    "02-core-state-crypto-webauthn",
     "03-ephemeral-executor-sse",
     "04-webhooks-two-stage",
     "05-production-pwa",
@@ -21,7 +21,8 @@
   ],
   "blocked_slices": [],
   "retry_counts": {
-    "01-ios-webauthn-smoke": 0
+    "01-ios-webauthn-smoke": 0,
+    "02-core-state-crypto-webauthn": 0
   },
   "max_retries_per_slice": 2,
   "active_assignments": [],
@@ -29,9 +30,7 @@
     "g1_fast": "make check",
     "g2_milestone": "make check"
   },
-  "open_questions": [
-    "[ASSUMPTION] Validate on real iPhone Safari over Tailscale HTTPS whether Face ID WebAuthn PRF and native WebCrypto Ed25519 succeed or engage the passphrase / pure-JS fallbacks."
-  ],
-  "next_executable_action": "Run `surgat smoke` behind Caddy over Tailscale HTTPS to verify iPhone Safari ergonomics, then begin Slice 2 (`02-core-state-crypto-webauthn`).",
-  "updated_utc": "2026-12-25T06:22:00Z"
+  "open_questions": [],
+  "next_executable_action": "Implement Slice 3 (`03-ephemeral-executor-sse`): detached git checkout, per-job tmpfs + ssh-agent + retained cert.pub + pinned known_hosts, SOPS_AGE_KEY child env, log redaction, SIGTERM->SIGKILL process-group timeout, and SSE streaming.",
+  "updated_utc": "2026-12-25T17:50:00Z"
 }
