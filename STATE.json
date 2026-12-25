@@ -6,12 +6,13 @@
   "stack": "python",
   "prime_allowed": true,
   "prime_status": "unavailable",
-  "git_base_head": "c983790",
-  "current_slice": "01-ios-webauthn-smoke",
-  "last_verified_slice": null,
-  "completed_slices": [],
+  "git_base_head": "c08292a",
+  "current_slice": "02-core-state-crypto-webauthn",
+  "last_verified_slice": "01-ios-webauthn-smoke",
+  "completed_slices": [
+    "01-ios-webauthn-smoke"
+  ],
   "pending_slices": [
-    "01-ios-webauthn-smoke",
     "02-core-state-crypto-webauthn",
     "03-ephemeral-executor-sse",
     "04-webhooks-two-stage",
@@ -28,7 +29,9 @@
     "g1_fast": "make check",
     "g2_milestone": "make check"
   },
-  "open_questions": [],
-  "next_executable_action": "Install Python dependencies with uv, commit Slice 1 stubs, dispatch blind test designer and implementer.",
-  "updated_utc": "2026-12-25T05:38:00Z"
+  "open_questions": [
+    "[ASSUMPTION] Validate on real iPhone Safari over Tailscale HTTPS whether Face ID WebAuthn PRF and native WebCrypto Ed25519 succeed or engage the passphrase / pure-JS fallbacks."
+  ],
+  "next_executable_action": "Run `surgat smoke` behind Caddy over Tailscale HTTPS to verify iPhone Safari ergonomics, then begin Slice 2 (`02-core-state-crypto-webauthn`).",
+  "updated_utc": "2026-12-25T06:22:00Z"
 }

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1115" />
+  <title>surgat — WebAuthn PRF & SSH Cert Smoke</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <main class="container">
+    <header>
+      <h1>surgat <span class="badge">Slice 1 Smoke</span></h1>
+      <p id="server-meta" class="muted">Loading server config…</p>
+    </header>
+
+    <section class="card">
+      <h2>1. Face ID Passkey</h2>
+      <p class="muted">Registers a RAM-only passkey on this smoke server and checks WebAuthn PRF support.</p>
+      <div class="row">
+        <button id="btn-register" type="button">Register Face ID Passkey</button>
+      </div>
+      <pre id="reg-status" class="status">Not registered yet.</pre>
+    </section>
+
+    <section class="card">
+      <h2>2. IndexedDB Vault (Zero-Server-Disk Creds)</h2>
+      <p class="muted">Wraps an OpenSSH Ed25519 CA key + dummy SOPS Age key into IndexedDB via WebAuthn PRF or passphrase fallback.</p>
+      <div class="row">
+        <button id="btn-gen-ca" type="button" class="secondary">Generate Dummy CA + Age Key</button>
+      </div>
+      <label class="field">
+        <span>OpenSSH CA Private Key (unencrypted Ed25519 PEM)</span>
+        <textarea id="ca-pem" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+      </label>
+      <label class="field">
+        <span>CA Public Key</span>
+        <input id="ca-pub" type="text" readonly placeholder="ssh-ed25519 ..." />
+      </label>
+      <label class="field">
+        <span>Dummy SOPS Age Key</span>
+        <input id="age-key" type="text" placeholder="AGE-SECRET-KEY-1..." />
+      </label>
+      <label class="field">
+        <span>Passphrase Fallback (only used if PRF is unavailable or selected)</span>
+        <input id="passphrase" type="password" placeholder="Optional passphrase fallback" />
+      </label>
+      <div class="row">
+        <button id="btn-wrap-prf" type="button">Wrap Vault with Face ID PRF</button>
+        <button id="btn-wrap-pass" type="button" class="secondary">Wrap with Passphrase</button>
+        <button id="btn-clear-vault" type="button" class="danger">Wipe Vault</button>
+      </div>
+      <pre id="vault-status" class="status">Checking IndexedDB…</pre>
+    </section>
+
+    <section class="card">
+      <h2>3. Approve & Sign Ephemeral Cert</h2>
+      <p class="muted">Fetches a single-use server challenge + ephemeral Ed25519 pubkey, unwraps vault on Face ID, signs an OpenSSH user cert, and verifies on server.</p>
+      <label class="field" id="unlock-pass-field" hidden>
+        <span>Vault Passphrase (passphrase-wrapped vault)</span>
+        <input id="unlock-passphrase" type="password" placeholder="Enter vault passphrase" />
+      </label>
+      <div class="row">
+        <button id="btn-smoke-approve" type="button">Run Face ID Smoke Approval</button>
+      </div>
+      <pre id="approve-status" class="status">Ready.</pre>
+    </section>
+  </main>
+  <script type="module" src="/js/smoke.js"></script>
+</body>
+</html>
