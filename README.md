@@ -1,4 +1,10 @@
-# surgat
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/surgat-lockup-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/surgat-lockup-light.svg">
+    <img alt="surgat" src="assets/surgat-lockup-light.svg" width="260">
+  </picture>
+</p>
 
 **Status:** `experimental`
 
