@@ -4,69 +4,128 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0f1115" />
-  <title>surgat — WebAuthn PRF & SSH Cert Smoke</title>
+  <title>surgat — Deploy Approval Gate</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <main class="container">
-    <header>
-      <h1>surgat <span class="badge">Slice 1 Smoke</span></h1>
-      <p id="server-meta" class="muted">Loading server config…</p>
+    <header class="topbar">
+      <div>
+        <h1>surgat <span id="repo-badge" class="badge">loading…</span></h1>
+        <p id="server-meta" class="muted">Connecting…</p>
+      </div>
+      <nav class="tabs">
+        <button id="tab-jobs" type="button" class="tab active">Jobs</button>
+        <button id="tab-vault" type="button" class="tab">Vault &amp; Passkeys</button>
+      </nav>
     </header>
 
-    <section class="card">
-      <h2>1. Face ID Passkey</h2>
-      <p class="muted">Registers a RAM-only passkey on this smoke server and checks WebAuthn PRF support.</p>
-      <div class="row">
-        <button id="btn-register" type="button">Register Face ID Passkey</button>
+    <!-- JOBS VIEW -->
+    <section id="view-jobs">
+      <div class="card">
+        <h2>Trigger Deploy</h2>
+        <div class="row">
+          <select id="trigger-scope"></select>
+          <input id="trigger-ref" type="text" placeholder="branch / ref (default main)" />
+          <button id="btn-trigger" type="button">Fetch &amp; Pin Commit</button>
+        </div>
+        <pre id="trigger-status" class="status" hidden></pre>
       </div>
-      <pre id="reg-status" class="status">Not registered yet.</pre>
+
+      <div id="job-detail-card" class="card" hidden>
+        <div class="row space-between">
+          <h2 id="detail-title">Job</h2>
+          <span id="detail-state" class="badge">PENDING_CHECK</span>
+        </div>
+        <p id="detail-meta" class="muted"></p>
+
+        <div id="detail-diff-box" hidden>
+          <h3>Stage 1 Plan Diff</h3>
+          <p id="detail-plan-hash" class="mono muted"></p>
+          <pre id="detail-diff-excerpt" class="status"></pre>
+        </div>
+
+        <form id="approve-form" autocomplete="on" hidden>
+          <input type="text" name="username" value="surgat-vault" autocomplete="username" hidden />
+          <label class="field" id="approve-pass-field" hidden>
+            <span>Vault Passphrase (Bitwarden / passphrase-wrapped vault)</span>
+            <input
+              id="approve-passphrase"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              placeholder="Vault passphrase"
+            />
+          </label>
+          <div class="row">
+            <button id="btn-approve" type="submit">Approve with Face ID</button>
+            <button id="btn-cancel-job" type="button" class="danger">Cancel Job</button>
+          </div>
+        </form>
+        <pre id="approve-msg" class="status" hidden></pre>
+
+        <h3>Live Output (SSE)</h3>
+        <pre id="detail-logs" class="status logs">Waiting for output…</pre>
+      </div>
+
+      <div class="card">
+        <div class="row space-between">
+          <h2>Recent Jobs</h2>
+          <button id="btn-refresh" type="button" class="secondary">Refresh</button>
+        </div>
+        <div id="jobs-list" class="jobs-list">Loading…</div>
+      </div>
     </section>
 
-    <section class="card">
-      <h2>2. IndexedDB Vault (Zero-Server-Disk Creds)</h2>
-      <p class="muted">Wraps an OpenSSH Ed25519 CA key + dummy SOPS Age key into IndexedDB via WebAuthn PRF or passphrase fallback.</p>
-      <div class="row">
-        <button id="btn-gen-ca" type="button" class="secondary">Generate Dummy CA + Age Key</button>
+    <!-- VAULT & PASSKEYS VIEW -->
+    <section id="view-vault" hidden>
+      <div class="card">
+        <h2>1. Enroll Passkey</h2>
+        <p class="muted">
+          Mint a one-time token on the host with <code>surgat enroll-token</code>.
+          On iPhone choose <strong>Apple Passwords</strong> for 1-tap PRF; on Linux use Bitwarden/platform passkey.
+        </p>
+        <label class="field">
+          <span>One-Time Enrollment Token</span>
+          <input id="enroll-token" type="password" placeholder="Paste token from surgat enroll-token" />
+        </label>
+        <label class="field">
+          <span>Device Label</span>
+          <input id="enroll-label" type="text" placeholder="e.g. iPhone Apple Passwords or Linux Bitwarden" />
+        </label>
+        <div class="row">
+          <button id="btn-enroll" type="button">Register Passkey</button>
+        </div>
+        <pre id="enroll-status" class="status">No enrollment in progress.</pre>
       </div>
-      <label class="field">
-        <span>OpenSSH CA Private Key (unencrypted Ed25519 PEM)</span>
-        <textarea id="ca-pem" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
-      </label>
-      <label class="field">
-        <span>CA Public Key</span>
-        <input id="ca-pub" type="text" readonly placeholder="ssh-ed25519 ..." />
-      </label>
-      <label class="field">
-        <span>Dummy SOPS Age Key</span>
-        <input id="age-key" type="text" placeholder="AGE-SECRET-KEY-1..." />
-      </label>
-      <label class="field">
-        <span>Passphrase Fallback (only used if PRF is unavailable or selected)</span>
-        <input id="passphrase" type="password" placeholder="Optional passphrase fallback" />
-      </label>
-      <div class="row">
-        <button id="btn-wrap-prf" type="button">Wrap Vault with Face ID PRF</button>
-        <button id="btn-wrap-pass" type="button" class="secondary">Wrap with Passphrase</button>
-        <button id="btn-clear-vault" type="button" class="danger">Wipe Vault</button>
-      </div>
-      <pre id="vault-status" class="status">Checking IndexedDB…</pre>
-    </section>
 
-    <section class="card">
-      <h2>3. Approve & Sign Ephemeral Cert</h2>
-      <p class="muted">Fetches a single-use server challenge + ephemeral Ed25519 pubkey, unwraps vault on Face ID, signs an OpenSSH user cert, and verifies on server.</p>
-      <label class="field" id="unlock-pass-field" hidden>
-        <span>Vault Passphrase (passphrase-wrapped vault)</span>
-        <input id="unlock-passphrase" type="password" placeholder="Enter vault passphrase" />
-      </label>
-      <div class="row">
-        <button id="btn-smoke-approve" type="button">Run Face ID Smoke Approval</button>
+      <div class="card">
+        <h2>2. Local Encrypted Vault (IndexedDB)</h2>
+        <p class="muted">
+          Secrets are encrypted locally with AES-256-GCM and never stored on the server.
+        </p>
+        <label class="field">
+          <span>SSH CA Private Key (unencrypted Ed25519 OpenSSH PEM)</span>
+          <textarea id="vault-ca-pem" rows="4" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"></textarea>
+        </label>
+        <label class="field">
+          <span>SOPS Age Secret Key</span>
+          <input id="vault-age-key" type="password" placeholder="AGE-SECRET-KEY-1..." />
+        </label>
+        <label class="field">
+          <span>Passphrase (for non-PRF devices like Bitwarden / Linux)</span>
+          <input id="vault-passphrase" type="password" autocomplete="new-password" placeholder="At least 8 characters" />
+        </label>
+        <div class="row">
+          <button id="btn-wrap-prf" type="button">Wrap with Face ID PRF</button>
+          <button id="btn-wrap-pass" type="button" class="secondary">Wrap with Passphrase</button>
+          <button id="btn-wipe-vault" type="button" class="danger">Wipe Local Vault</button>
+        </div>
+        <pre id="vault-status" class="status">Checking IndexedDB…</pre>
       </div>
-      <pre id="approve-status" class="status">Ready.</pre>
     </section>
   </main>
-  <script type="module" src="/js/smoke.js"></script>
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>
