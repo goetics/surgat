@@ -1,9 +1,17 @@
-.PHONY: check
+.PHONY: check fmt
 
-PYTHON := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
-PYTEST := $(if $(wildcard .venv/bin/pytest),.venv/bin/pytest,pytest)
+VENV_BIN := .venv/bin
+PYTHON := $(VENV_BIN)/python
+PYTEST := $(VENV_BIN)/pytest
+RUFF := $(VENV_BIN)/ruff
+MYPY := $(VENV_BIN)/mypy
 
 check:
-	$(PYTHON) -c "import pathlib, tomllib; tomllib.loads(pathlib.Path('pyproject.toml').read_text(encoding='utf-8'))"
-	$(PYTHON) -m compileall -q src tests
-	PYTHONPATH=src $(PYTEST) -q
+	$(RUFF) check src tests
+	$(RUFF) format --check src tests
+	$(MYPY) src
+	$(PYTEST) -q
+
+fmt:
+	$(RUFF) check --fix src tests
+	$(RUFF) format src tests

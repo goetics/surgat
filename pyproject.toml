@@ -9,7 +9,24 @@ description = "Zero-standing-credentials, Face ID (WebAuthn) human-in-the-loop a
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "cryptography>=44.0.0",
+    "fastapi>=0.115.0",
+    "httpx>=0.28.0",
+    "pydantic>=2.10.0",
+    "uvicorn>=0.34.0",
+    "webauthn>=2.5.0",
+]
+
+[project.scripts]
+surgat = "surgat.cli:main"
+
+[dependency-groups]
+dev = [
+    "mypy>=1.14.0",
+    "pytest>=8.3.0",
+    "ruff>=0.9.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/surgat"]
@@ -17,3 +34,16 @@ packages = ["src/surgat"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = true
+disallow_any_generics = true

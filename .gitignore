@@ -1,8 +1,9 @@
 # Secrets and local runtime state
 .env
 .env.*
-data/
-artifacts/
+/data/
+/artifacts/
+/results/
 
 # Python
 .venv/

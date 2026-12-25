@@ -82,10 +82,11 @@ surgat/
    - `valid_after <= now <= valid_before` and `valid_before - valid_after <= max_cert_ttl` (configurable 10m–30m).
 6. **Ephemeral execution & guaranteed cleanup (`executor.py`):**
    - Per-job directory under `tmpfs` (`/dev/shm/surgat-<job_id>-<rand>`, `0700`).
-   - Spawns per-job `ssh-agent -D -a <tmpfs>/agent.sock`, loads ephemeral key + cert via `ssh-add`, and immediately unlinks the key files before invoking `ansible-playbook`.
-   - Injects `SSH_AUTH_SOCK` and `SOPS_AGE_KEY` **only** into the child `ansible-playbook` process environment; redacts `SOPS_AGE_KEY` from streamed log lines.
+   - Spawns per-job `ssh-agent -D -a <tmpfs>/agent.sock`, loads ephemeral key + cert via `ssh-add`, and immediately unlinks the **private** key file before invoking `ansible-playbook` while retaining the non-secret public `<tmpfs>/cert.pub` for the job duration.
+   - Supports a pinned `known_hosts` path/list in `surgat.toml` and sets `ANSIBLE_SSH_ARGS="-o IdentitiesOnly=yes -o IdentityFile=<tmpfs>/cert.pub -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<path>"` in the child env (overriding any repo `ansible.cfg` path and guaranteeing attempt-#1 auth against hosts with `MaxAuthTries 3`).
+   - Injects `SSH_AUTH_SOCK`, `ANSIBLE_SSH_ARGS`, and `SOPS_AGE_KEY` **only** into the child `ansible-playbook` process environment; redacts `SOPS_AGE_KEY` from streamed log lines.
    - Runs in a detached process group (`start_new_session=True`); hard wall-clock timeout (default 20m) sends `SIGTERM` to `-pgid`, waits 15s grace, then `SIGKILL` to `-pgid`.
-   - `finally:` unconditionally terminates `ssh-agent`, wipes and removes `<tmpfs>` dir and detached git worktree, and clears in-memory secret references.
+   - `finally:` unconditionally terminates `ssh-agent`, wipes and removes `<tmpfs>` dir (including `cert.pub`) and detached git worktree, and clears in-memory secret references.
 7. **Browser-independent execution & SSE reattach:**
    - Approval returns `202` after spawning an `asyncio.Task`; closing iPhone Safari never cancels the run.
    - `GET /api/jobs/{id}/stream` replays buffered log events (with `Last-Event-ID` support) before tailing live output.
@@ -178,7 +179,7 @@ All unit and integration tests run **offline** under `make check` (`ruff check`,
    - Implement `config.py`, `models.py`, `store.py`, `crypto.py`, `webauthn_gate.py`, and `surgat enroll-token`.
    - Full offline test coverage for state transitions, `plan_hash`, challenge binding, cert validation, TTL expiry, and `409` replay rejection.
 3. **Slice 3 — Ephemeral Ansible Executor & SSE Log Streaming**
-   - Implement `executor.py` (detached git checkout, per-job `tmpfs` + `ssh-agent`, `SOPS_AGE_KEY` env injection, log redaction, `SIGTERM -> SIGKILL` process-group timeout, guaranteed `finally` wipe), global `asyncio.Lock`, and `GET /api/jobs/{id}/stream`.
+   - Implement `executor.py` (detached git checkout, per-job `tmpfs` + `ssh-agent`, pinned `known_hosts`, retained non-secret `<tmpfs>/cert.pub` with `ANSIBLE_SSH_ARGS="-o IdentitiesOnly=yes -o IdentityFile=<tmpfs>/cert.pub -o StrictHostKeyChecking=yes -o UserKnownHostsFile=<path>"`, `SOPS_AGE_KEY` env injection, log redaction, `SIGTERM -> SIGKILL` process-group timeout, guaranteed `finally` wipe), global `asyncio.Lock`, and `GET /api/jobs/{id}/stream`.
    - Automated tests with fake `ansible-playbook` for success, failure, timeout cleanup, and SSE reattach.
 4. **Slice 4 — Webhooks & Full Two-Stage Orchestration**
    - Implement `webhooks.py` (Forgejo HMAC inbound + `hermes-bridge` outbound), `POST /webhooks/push`, manual `POST /api/jobs`, and Stage 1 -> `AWAITING_APPLY` -> Stage 2 lifecycle.
@@ -186,4 +187,4 @@ All unit and integration tests run **offline** under `make check` (`ruff check`,
 5. **Slice 5 — Production Zero-Build PWA**
    - Finish `web/` mobile-first UI: vault onboarding/passphrase fallback/wipe, pending job card, diff summary & `plan_hash` view, Face ID Stage 1 & Stage 2 approval buttons, live SSE terminal log, manual trigger.
 6. **Slice 6 — Container Image, Example Config, & GHCR CI**
-   - Add `Dockerfile` (`python:3.12-slim` + `ansible-core` + `community.sops` + `truenas_api_client` + pinned `sops` + `openssh-client`), `surgat.example.toml`, and `.github/workflows/ci.yml` (offline `make check`, JS cert `ssh-keygen` gate, GHCR build/push by digest).
+   - Add `Dockerfile` (`python:3.12-slim` + `ansible-core==2.21.5` + `community.sops` pre-installed into `/usr/share/ansible/collections` for offline deploys + `truenas_api_client @ git+https://github.com/truenas/api_client.git@TS-25.10.7` (or pinned build-arg; avoids SCRAM auth default absent in TrueNAS 25.10) + pinned `sops` + `openssh-client`), `surgat.example.toml`, and `.github/workflows/ci.yml` (offline `make check`, JS cert `ssh-keygen` gate, GHCR build/push by digest).
