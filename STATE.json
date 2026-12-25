@@ -6,23 +6,26 @@
   "stack": "python",
   "prime_allowed": true,
   "prime_status": "unavailable",
-  "git_base_head": "90f032b",
-  "current_slice": "03-ephemeral-executor-sse",
-  "last_verified_slice": "02-core-state-crypto-webauthn",
+  "git_base_head": "f7245d9",
+  "current_slice": null,
+  "last_verified_slice": "06-container-ci",
   "completed_slices": [
     "01-ios-webauthn-smoke",
-    "02-core-state-crypto-webauthn"
-  ],
-  "pending_slices": [
+    "02-core-state-crypto-webauthn",
     "03-ephemeral-executor-sse",
     "04-webhooks-two-stage",
     "05-production-pwa",
     "06-container-ci"
   ],
+  "pending_slices": [],
   "blocked_slices": [],
   "retry_counts": {
     "01-ios-webauthn-smoke": 0,
-    "02-core-state-crypto-webauthn": 0
+    "02-core-state-crypto-webauthn": 0,
+    "03-ephemeral-executor-sse": 0,
+    "04-webhooks-two-stage": 0,
+    "05-production-pwa": 0,
+    "06-container-ci": 0
   },
   "max_retries_per_slice": 2,
   "active_assignments": [],
@@ -31,6 +34,6 @@
     "g2_milestone": "make check"
   },
   "open_questions": [],
-  "next_executable_action": "Implement Slice 3 (`03-ephemeral-executor-sse`): detached git checkout, per-job tmpfs + ssh-agent + retained cert.pub + pinned known_hosts, SOPS_AGE_KEY child env, log redaction, SIGTERM->SIGKILL process-group timeout, and SSE streaming.",
-  "updated_utc": "2026-12-25T17:50:00Z"
+  "next_executable_action": "Review commits and authorize git push / GHCR build when ready.",
+  "updated_utc": "2026-12-25T18:10:00Z"
 }

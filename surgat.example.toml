@@ -1,0 +1,41 @@
+# Example surgat configuration (mount read-only at /etc/surgat/surgat.toml).
+# Zero standing credentials at rest: never put SSH CA private keys or SOPS_AGE_KEY here.
+
+[server]
+host = "0.0.0.0"
+port = 8080
+rp_id = "surgat.example.ts.net"
+rp_name = "surgat"
+origin = "https://surgat.example.ts.net"
+data_dir = "/var/lib/surgat"
+approval_ttl_seconds = 1800   # 30m RAM-only approval TTL
+run_timeout_seconds = 1200    # 20m hard subprocess wall-clock timeout
+kill_grace_seconds = 15       # SIGTERM -> grace -> SIGKILL process group
+
+[ssh]
+# Trusted SSH CA public key (inline or path). Private CA key stays only in operator PWA vault.
+ca_pubkey_path = "/etc/surgat/ca.pub"
+principal = "infra"
+source_address = "100.64.0.10/32"
+max_cert_ttl_seconds = 900    # 15m (configurable 600..1800)
+clock_skew_seconds = 30
+known_hosts_path = "/etc/surgat/known_hosts"
+
+[repo]
+name = "org/example-deployment"
+url = "https://forgejo.example.ts.net/org/example-deployment.git"
+default_branch = "main"
+default_scope = "site"
+# Optional env var holding a read-only git fetch token (never stored in TOML)
+git_token_env = "SURGAT_GIT_TOKEN"
+
+[repo.scopes.site]
+playbook = "site.yml"
+inventory = "inventory/hosts.yml"
+extra_args = []
+
+[webhooks]
+forgejo_secret_env = "SURGAT_FORGEJO_WEBHOOK_SECRET"
+notify_url = "https://hermes-bridge.example.ts.net/hooks/surgat"
+notify_token_env = "SURGAT_NOTIFY_TOKEN"
+notify_hmac_secret_env = "SURGAT_NOTIFY_HMAC_SECRET"
