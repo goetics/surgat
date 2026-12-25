@@ -8,6 +8,7 @@ from pathlib import Path
 
 import uvicorn
 
+from surgat.app import create_app
 from surgat.config import load_config
 from surgat.crypto import CertPolicy, generate_ephemeral_ed25519
 from surgat.smoke import SmokeConfig, create_smoke_app
@@ -64,6 +65,18 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to static web/ directory",
     )
 
+    serve_p = subparsers.add_parser(
+        "serve",
+        help="Run the production surgat approval gate and Ansible deploy runner",
+    )
+    serve_p.add_argument("--config", type=Path, default=None, help="Path to surgat.toml")
+    serve_p.add_argument(
+        "--web-dir",
+        type=Path,
+        default=Path(__file__).resolve().parents[2] / "web",
+        help="Path to static web/ PWA directory",
+    )
+
     enroll_p = subparsers.add_parser(
         "enroll-token",
         help="Mint a one-time passkey enrollment token in the SQLite passkey store",
@@ -73,6 +86,12 @@ def main(argv: list[str] | None = None) -> int:
     enroll_p.add_argument("--ttl", type=int, default=600, help="Token TTL in seconds")
 
     args = parser.parse_args(argv)
+    if args.command == "serve":
+        cfg = load_config(args.config)
+        app = create_app(cfg, web_dir=args.web_dir)
+        uvicorn.run(app, host=cfg.server.host, port=cfg.server.port)
+        return 0
+
     if args.command == "enroll-token":
         cfg = load_config(args.config)
         store = PersistentPasskeyStore(cfg.server.data_dir / "state.db")
