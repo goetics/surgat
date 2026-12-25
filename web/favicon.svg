@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="surgat">
+  <style>.ink{fill:#1A1918}@media (prefers-color-scheme:dark){.ink{fill:#E8E4DA}}</style>
+  <g class="ink" fill-opacity="1" fill-rule="evenodd" stroke="none">
+    <!-- Bold diagonal soap-bubble skeleton key (trefoil bow + stem + notched bit, with inner cutout & bubble shine) -->
+    <path d="M 86 12 C 98 12 108 22 108 34 C 108 42 103 49 96 53 C 98 63 91 72 80 73 C 73 74 67 71 63 66 L 44 85 L 54 95 L 46 103 L 36 93 L 30 99 L 38 107 L 30 115 L 12 97 L 52 57 C 47 52 45 45 47 38 C 49 28 58 22 68 23 C 72 16 78 12 86 12 Z M 85 24 C 79 24 75 29 75 34 C 68 33 61 38 60 45 C 59 51 64 57 70 57 C 71 63 77 66 83 64 C 89 62 92 56 89 50 C 95 48 99 42 98 35 C 97 28 91 24 85 24 Z"/>
+    <!-- Two bold floating soap bubbles -->
+    <path d="M 32 18 A 14 14 0 1 0 32.01 18 Z M 32 25 A 7 7 0 1 1 31.99 25 Z"/>
+    <path d="M 101 84 A 10 10 0 1 0 101.01 84 Z M 101 89 A 5 5 0 1 1 100.99 89 Z"/>
+  </g>
+</svg>
