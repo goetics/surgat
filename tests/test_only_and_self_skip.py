@@ -124,6 +124,39 @@ def test_inspect_commit_targets_reads_real_git_repo(tmp_path: Path) -> None:
     assert insp.suggested_only == ("ops",)
     assert insp.has_shared_changes is False
 
+    # Updating only pins.yml for tape maps cleanly to suggested_only=('tape',) without shared flag
+    pins_path = repo / "inventory" / "group_vars" / "all" / "pins.yml"
+    pins_path.parent.mkdir(parents=True)
+    pins_path.write_text(
+        "pins:\n"
+        "  ops:\n"
+        "    app: ghcr.io/goetics/ops:main@sha256:" + "0" * 64 + "\n"
+        "  tape:\n"
+        "    app: ghcr.io/goetics/tape:latest@sha256:" + "1" * 64 + "\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "add pins.yml"], cwd=repo, check=True)
+    sha3 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+
+    pins_path.write_text(
+        "pins:\n"
+        "  ops:\n"
+        "    app: ghcr.io/goetics/ops:main@sha256:" + "0" * 64 + "\n"
+        "  tape:\n"
+        "    app: ghcr.io/goetics/tape:latest@sha256:" + "2" * 64 + "\n",
+        encoding="utf-8",
+    )
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-q", "-m", "bump tape pin"], cwd=repo, check=True)
+    sha4 = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+
+    insp_pins = asyncio.run(
+        inspect_commit_targets(str(repo), sha4, before_sha=sha3, self_service="surgat")
+    )
+    assert insp_pins.suggested_only == ("tape",)
+    assert insp_pins.has_shared_changes is False
+
 
 def test_parse_ansible_summary_detects_self_update_pending() -> None:
     out = (

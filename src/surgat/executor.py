@@ -145,11 +145,77 @@ def parse_ansible_summary(output: str, *, max_excerpt_chars: int = 1200) -> Diff
     )
 
 
+PINS_FILE_PATH = "inventory/group_vars/all/pins.yml"
+PINS_APP_RE = re.compile(r"^  (?P<app>[a-z0-9_]+):\s*(?:#.*)?$")
+PINS_ENTRY_RE = re.compile(r"^    (?P<key>[a-z0-9_]+):\s+(?P<val>[^#]+?)(?:\s+#.*)?$")
+
+
+def _parse_pins_sections(text: str) -> dict[str, dict[str, str]] | None:
+    """Parse top-level `pins.<app>.<key>` entries; returns None on unexpected structure."""
+    sections: dict[str, dict[str, str]] = {}
+    in_pins = False
+    current_app: str | None = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if not line.startswith(" "):
+            if line.startswith("pins:"):
+                in_pins = True
+                current_app = None
+                continue
+            return None
+        if not in_pins:
+            return None
+        m_app = PINS_APP_RE.match(line)
+        if m_app:
+            current_app = m_app.group("app")
+            sections.setdefault(current_app, {})
+            continue
+        m_entry = PINS_ENTRY_RE.match(line)
+        if m_entry and current_app is not None:
+            sections[current_app][m_entry.group("key")] = m_entry.group("val").strip()
+            continue
+        return None
+    return sections if in_pins else None
+
+
+def diff_pins_yaml_apps(
+    before_text: str | None,
+    after_text: str | None,
+    *,
+    available_services: Iterable[str] = (),
+) -> set[str] | None:
+    """Return service names whose entries changed in pins.yml, or None to fail safe."""
+    if before_text is None or after_text is None:
+        return None
+    before_map = _parse_pins_sections(before_text)
+    after_map = _parse_pins_sections(after_text)
+    if before_map is None or after_map is None:
+        return None
+
+    services_set = set(validate_only_targets(available_services))
+    changed: set[str] = set()
+    for app in set(before_map) | set(after_map):
+        if before_map.get(app) != after_map.get(app):
+            hyphenated = app.replace("_", "-")
+            if app in services_set:
+                changed.add(app)
+            elif hyphenated in services_set:
+                changed.add(hyphenated)
+            elif ONLY_TARGET_RE.match(app):
+                changed.add(app)
+            else:
+                return None
+    return changed
+
+
 def classify_changed_paths(
     changed_paths: Iterable[str],
     *,
     available_services: Iterable[str] = (),
     self_service: str | None = None,
+    pins_changed_apps: Iterable[str] | None = None,
 ) -> CommitInspection:
     """Map changed repo paths to deterministic `only` targets; fail safe on shared files."""
     services_set = set(validate_only_targets(available_services))
@@ -164,7 +230,13 @@ def classify_changed_paths(
             continue
         saw_any = True
         parts = path.split("/")
-        if len(parts) >= 2 and parts[0] == "services" and ONLY_TARGET_RE.match(parts[1]):
+        if path == PINS_FILE_PATH and pins_changed_apps is not None:
+            for app in validate_only_targets(pins_changed_apps):
+                if self_service and app == self_service:
+                    self_changed = True
+                else:
+                    suggested.add(app)
+        elif len(parts) >= 2 and parts[0] == "services" and ONLY_TARGET_RE.match(parts[1]):
             svc = parts[1]
             if self_service and svc == self_service:
                 self_changed = True
@@ -258,10 +330,30 @@ async def inspect_commit_targets(
             )
             changed_paths = [ln for ln in diff_out.splitlines() if ln.strip()]
 
+        pins_changed_apps: set[str] | None = None
+        if PINS_FILE_PATH in changed_paths and before_sha and before_sha != "0" * 40:
+            try:
+                before_pins = await _run_git(
+                    ["show", f"{validate_commit_sha(before_sha)}:{PINS_FILE_PATH}"],
+                    cwd=scratch,
+                    git_token=git_token,
+                )
+                after_pins = await _run_git(
+                    ["show", f"{pinned_sha}:{PINS_FILE_PATH}"],
+                    cwd=scratch,
+                    git_token=git_token,
+                )
+                pins_changed_apps = diff_pins_yaml_apps(
+                    before_pins, after_pins, available_services=available_services
+                )
+            except ExecutionError:
+                pins_changed_apps = None
+
         return classify_changed_paths(
             changed_paths,
             available_services=available_services,
             self_service=self_service,
+            pins_changed_apps=pins_changed_apps,
         )
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
