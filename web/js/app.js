@@ -3,6 +3,7 @@ import {
   parseOpenSSHEd25519PrivateKey,
   signOpenSSHEd25519Cert,
 } from "./ssh_cert.js";
+import { createLogStreamController } from "./stream.js";
 import { clearVault, getVaultMetadata, unwrapVault, wrapVault } from "./vault.js";
 import { authenticatePasskey, registerPasskey } from "./webauthn.js";
 
@@ -10,7 +11,7 @@ const $ = (id) => document.getElementById(id);
 
 let publicConfig = null;
 let selectedJobId = null;
-let activeEventSource = null;
+let activeStream = null;
 
 async function apiJson(path, options = {}) {
   const res = await fetch(path, {
@@ -50,35 +51,31 @@ async function refreshVaultStatus() {
 }
 
 function closeStream() {
-  if (activeEventSource) {
-    activeEventSource.close();
-    activeEventSource = null;
-  }
+  activeStream?.close();
+  activeStream = null;
 }
 
 function attachStream(jobId) {
   closeStream();
-  $("detail-logs").textContent = "";
-  const es = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/stream`);
-  activeEventSource = es;
-
-  es.addEventListener("log", (ev) => {
-    const box = $("detail-logs");
-    box.textContent += ev.data + "\n";
-    box.scrollTop = box.scrollHeight;
+  const box = $("detail-logs");
+  box.textContent = "";
+  let initialRender = true;
+  activeStream = createLogStreamController({
+    url: `/api/jobs/${encodeURIComponent(jobId)}/stream`,
+    onRender(text) {
+      const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight <= 32;
+      box.textContent = text;
+      if (initialRender || nearBottom) box.scrollTop = box.scrollHeight;
+      initialRender = false;
+    },
+    onState() {
+      loadJobDetail(jobId, false);
+      refreshJobs();
+    },
+    onClose() {
+      activeStream = null;
+    },
   });
-
-  es.addEventListener("state", () => {
-    loadJobDetail(jobId, false);
-    refreshJobs();
-  });
-
-  es.onerror = () => {
-    // EventSource auto-reconnects with Last-Event-ID unless job reached terminal state
-    if (es.readyState === EventSource.CLOSED) {
-      activeEventSource = null;
-    }
-  };
 }
 
 function parseOnlyInput(raw) {

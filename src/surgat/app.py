@@ -570,9 +570,7 @@ def create_app(
             try:
                 for ev in replay:
                     yield f"id: {ev.seq}\nevent: {ev.event}\ndata: {ev.data}\n\n"
-                if queue is None:
-                    return
-                while True:
+                while queue is not None:
                     try:
                         item = await asyncio.wait_for(queue.get(), timeout=15.0)
                     except TimeoutError:
@@ -581,6 +579,7 @@ def create_app(
                     if item is None:
                         break
                     yield f"id: {item.seq}\nevent: {item.event}\ndata: {item.data}\n\n"
+                yield f"event: end\ndata: {json.dumps({'state': rt.record.state.value})}\n\n"
             finally:
                 if queue is not None:
                     rt.logs.unsubscribe(queue)
