@@ -11,6 +11,7 @@ const $ = (id) => document.getElementById(id);
 
 let publicConfig = null;
 let selectedJobId = null;
+let detailRequestSeq = 0;
 let activeStream = null;
 
 async function apiJson(path, options = {}) {
@@ -60,7 +61,7 @@ function attachStream(jobId) {
   const box = $("detail-logs");
   box.textContent = "";
   let initialRender = true;
-  activeStream = createLogStreamController({
+  const stream = createLogStreamController({
     url: `/api/jobs/${encodeURIComponent(jobId)}/stream`,
     onRender(text) {
       const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight <= 32;
@@ -69,13 +70,15 @@ function attachStream(jobId) {
       initialRender = false;
     },
     onState() {
-      loadJobDetail(jobId, false);
+      if (selectedJobId === jobId) loadJobDetail(jobId, false);
       refreshJobs();
     },
     onClose() {
-      activeStream = null;
+      // A synchronous close during construction precedes initialization of stream.
+      if (activeStream !== null && activeStream === stream) activeStream = null;
     },
   });
+  activeStream = stream.isClosed() ? null : stream;
 }
 
 function parseOnlyInput(raw) {
@@ -182,10 +185,12 @@ function renderOnlyControls(job) {
 }
 
 async function loadJobDetail(jobId, reattachStream = true) {
+  const reqSeq = ++detailRequestSeq;
   selectedJobId = jobId;
   window.location.hash = `#/jobs/${jobId}`;
   try {
     const job = await apiJson(`/api/jobs/${encodeURIComponent(jobId)}`);
+    if (reqSeq !== detailRequestSeq || selectedJobId !== jobId) return;
     $("job-detail-card").hidden = false;
     const onlySuffix = job.only && job.only.length ? ` [only=${job.only.join(",")}]` : "";
     $("detail-title").textContent = `${job.scope}${onlySuffix} @ ${job.commit_short}`;
@@ -227,12 +232,14 @@ async function loadJobDetail(jobId, reattachStream = true) {
           ? "Approve Stage 1 (Check --diff)"
           : "Approve Stage 2 (Apply)";
       await refreshVaultStatus();
+      if (reqSeq !== detailRequestSeq || selectedJobId !== jobId) return;
     }
 
     if (reattachStream) {
       attachStream(jobId);
     }
   } catch (err) {
+    if (reqSeq !== detailRequestSeq || selectedJobId !== jobId) return;
     $("approve-msg").hidden = false;
     $("approve-msg").textContent = `Error loading job: ${err.message}`;
   }

@@ -383,6 +383,67 @@ def test_controller_rejects_missing_or_invalid_required_options() -> None:
     )
 
 
+def test_error_without_global_event_source_closes_only_when_closed() -> None:
+    run_js(
+        r"""
+        globalThis.EventSource = undefined;
+        const source = new EventTarget();
+        source.readyState = 0;
+        let closeCount = 0;
+        source.close = () => { closeCount++; };
+        const stream = setup({ createEventSource: () => source });
+        source.dispatchEvent(new MessageEvent("log", { data: "pending" }));
+        source.dispatchEvent(new Event("error"));
+        stream.assertOpen();
+        assert.equal(stream.renders.length, 0);
+
+        source.readyState = 2;
+        source.dispatchEvent(new Event("error"));
+        assert.equal(stream.controller.isClosed(), true);
+        assert.deepEqual(stream.closes, [false]);
+        assert.equal(stream.renders.length, 1);
+        assert.equal(stream.renders[0].text, "pending\n");
+        assert.equal(stream.flushes.size, 0);
+        source.dispatchEvent(new Event("error"));
+        assert.equal(closeCount, 1);
+        """
+    )
+
+
+def test_controller_rejects_invalid_max_lines() -> None:
+    run_js(
+        """
+        for (const maxLines of [0, -1, 1.5, NaN, Infinity, "2", null]) {
+          assert.throws(() => setup({ maxLines }), {
+            name: "RangeError",
+            message: "maxLines must be a positive integer",
+          });
+        }
+        """
+    )
+
+
+def test_terminal_state_closes_when_callback_throws() -> None:
+    run_js(
+        """
+        const listeners = new Map();
+        let closeCount = 0;
+        const source = {
+          addEventListener: (type, listener) => listeners.set(type, listener),
+          close: () => { closeCount++; },
+        };
+        const stream = setup({
+          createEventSource: () => source,
+          onState() { throw new Error("callback failed"); },
+        });
+        assert.throws(() => listeners.get("state")({ data: '{"state":"DONE"}' }),
+                      /callback failed/);
+        assert.equal(stream.controller.isClosed(), true);
+        assert.equal(closeCount, 1);
+        """
+    )
+
+
 def test_app_imports_stream_controller() -> None:
     app = (WEB / "js/app.js").read_text(encoding="utf-8")
     assert re.search(
@@ -399,6 +460,7 @@ def test_app_avoids_per_line_dom_append_in_log_listener() -> None:
         flags=re.DOTALL,
     )
     assert not any(re.search(r"\btextContent\s*\+=", listener) for listener in log_listeners)
+    assert "textContent +=" not in app
 
 
 def test_service_worker_caches_stream_module() -> None:

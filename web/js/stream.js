@@ -41,6 +41,10 @@ export function createLogStreamController(options) {
     clearTimer = clearTimeout,
   } = options;
 
+  if (!Number.isInteger(maxLines) || maxLines < 1) {
+    throw new RangeError("maxLines must be a positive integer");
+  }
+
   const es = createEventSource(url);
   const lines = [];
   let totalLines = 0;
@@ -97,8 +101,11 @@ export function createLogStreamController(options) {
     cancelStateTimer();
     if (TERMINAL_JOB_STATES.has(payload?.state)) {
       flushNow();
-      onState?.(payload);
-      close();
+      try {
+        onState?.(payload);
+      } finally {
+        close();
+      }
       return;
     }
     stateTimer = setTimer(() => {
@@ -113,7 +120,8 @@ export function createLogStreamController(options) {
   });
 
   es.addEventListener("error", () => {
-    if (es.readyState === EventSource.CLOSED) {
+    if (closed) return;
+    if (es.readyState === (es.CLOSED ?? globalThis.EventSource?.CLOSED ?? 2)) {
       flushNow();
       close();
     }
