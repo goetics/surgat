@@ -27,8 +27,24 @@ async function idbGet(key) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readonly");
     const req = tx.objectStore(STORE_NAME).get(key);
-    req.onsuccess = () => resolve(req.result ?? null);
-    req.onerror = () => reject(req.error);
+    let value = null;
+    req.onsuccess = () => {
+      value = req.result ?? null;
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(value);
+    };
+    tx.onerror = () => {
+      const err = tx.error ?? req.error;
+      db.close();
+      reject(err);
+    };
+    tx.onabort = () => {
+      const err = tx.error ?? new Error("IndexedDB transaction aborted");
+      db.close();
+      reject(err);
+    };
   });
 }
 
@@ -37,8 +53,20 @@ async function idbPut(key, value) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
     const req = tx.objectStore(STORE_NAME).put(value, key);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      const err = tx.error ?? req.error;
+      db.close();
+      reject(err);
+    };
+    tx.onabort = () => {
+      const err = tx.error ?? new Error("IndexedDB transaction aborted");
+      db.close();
+      reject(err);
+    };
   });
 }
 
@@ -47,8 +75,20 @@ async function idbDelete(key) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
     const req = tx.objectStore(STORE_NAME).delete(key);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      const err = tx.error ?? req.error;
+      db.close();
+      reject(err);
+    };
+    tx.onabort = () => {
+      const err = tx.error ?? new Error("IndexedDB transaction aborted");
+      db.close();
+      reject(err);
+    };
   });
 }
 

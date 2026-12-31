@@ -458,17 +458,17 @@ def test_app_avoids_per_line_dom_append_in_log_listener() -> None:
     assert "textContent +=" not in app
 
 
-def test_service_worker_caches_stream_module() -> None:
+def test_service_worker_self_unregisters_without_fetch_handler() -> None:
     worker = (WEB / "sw.js").read_text(encoding="utf-8")
-    assets = re.search(r"\bSHELL_ASSETS\s*=\s*\[([^\]]*)\]", worker)
-    assert assets
-    assert re.search(r"""['"]/js/stream\.js['"]""", assets.group(1))
+    assert "registration.unregister()" in worker
+    assert 'addEventListener("fetch"' not in worker
+    assert "addEventListener('fetch'" not in worker
 
 
-def test_service_worker_uses_updated_cache_name() -> None:
-    worker = (WEB / "sw.js").read_text(encoding="utf-8")
-    assert "surgat-shell-v2" not in worker
-    assert "surgat-shell-v3" not in worker
+def test_app_unregisters_legacy_service_worker() -> None:
+    app = (WEB / "js/app.js").read_text(encoding="utf-8")
+    assert "getRegistrations()" in app
+    assert 'serviceWorker.register("/sw.js")' not in app
 
 
 def test_logs_endpoint_returns_bounded_tail_and_incremental_since(
