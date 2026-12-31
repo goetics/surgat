@@ -6,12 +6,14 @@ import asyncio
 import contextlib
 import re
 from collections import deque
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 
 from surgat.crypto import EphemeralKeypair
 
 COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+ONLY_TARGET_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
 class JobState(StrEnum):
@@ -82,6 +84,7 @@ class DiffSummary:
     ok: int
     failed: int
     excerpt: str
+    self_update_pending: bool = False
 
 
 @dataclass(slots=True)
@@ -98,6 +101,10 @@ class JobRecord:
     state: JobState
     created_at: float
     updated_at: float
+    only: tuple[str, ...] = ()
+    suggested_only: tuple[str, ...] = ()
+    has_shared_changes: bool = False
+    available_targets: tuple[str, ...] = ()
     plan_hash: str | None = None
     diff_summary: DiffSummary | None = None
     active_challenge: StageChallenge | None = None
@@ -171,6 +178,21 @@ def validate_commit_sha(commit_sha: str) -> str:
     if not COMMIT_SHA_RE.match(normalized):
         raise ValueError(f"commit_sha must be a 40-char hex SHA, got {commit_sha!r}")
     return normalized
+
+
+def validate_only_targets(targets: Iterable[str] | None) -> tuple[str, ...]:
+    """Validate, deduplicate, and sort Ansible `only` target names."""
+    if targets is None:
+        return ()
+    cleaned: set[str] = set()
+    for raw in targets:
+        item = raw.strip()
+        if not item:
+            continue
+        if not ONLY_TARGET_RE.match(item):
+            raise ValueError(f"invalid only target {raw!r}: must match {ONLY_TARGET_RE.pattern}")
+        cleaned.add(item)
+    return tuple(sorted(cleaned))
 
 
 @dataclass(frozen=True, slots=True)

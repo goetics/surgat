@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import re
 import secrets
@@ -11,6 +12,7 @@ import shlex
 import shutil
 import signal
 import tempfile
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,12 +21,49 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from surgat.config import ScopeConfig
 from surgat.crypto import EphemeralKeypair
-from surgat.models import DiffSummary, JobLogBuffer, Stage, validate_commit_sha
+from surgat.models import (
+    ONLY_TARGET_RE,
+    DiffSummary,
+    JobLogBuffer,
+    Stage,
+    validate_commit_sha,
+    validate_only_targets,
+)
 
 RECAP_LINE_RE = re.compile(
     r"ok=(?P<ok>\d+)\s+changed=(?P<changed>\d+)\s+unreachable=(?P<unreachable>\d+)\s+"
     r"failed=(?P<failed>\d+)"
 )
+SELF_UPDATE_MARKER = "SURGAT_SELF_UPDATE_PENDING:"
+
+NAMED_ONLY_ROLES: frozenset[str] = frozenset(
+    {
+        "base",
+        "podman",
+        "cdi",
+        "corral_worker",
+        "ollama",
+        "dev_box",
+        "dev_desktop",
+        "idlehands",
+        "nas_infra",
+        "nas_users",
+        "nas_logs",
+        "nas_docker_auth",
+        "nas_snapshots",
+        "nas_corral_worker",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class CommitInspection:
+    """Authoritative git-derived target classification for a pinned commit."""
+
+    suggested_only: tuple[str, ...]
+    has_shared_changes: bool
+    available_targets: tuple[str, ...]
+    self_service_changed: bool = False
 
 
 class ExecutionError(RuntimeError):
@@ -85,11 +124,12 @@ def parse_ansible_summary(output: str, *, max_excerpt_chars: int = 1200) -> Diff
         changed_total += int(match.group("changed"))
         failed_total += int(match.group("failed")) + int(match.group("unreachable"))
 
+    self_update_pending = SELF_UPDATE_MARKER in output
     interesting: list[str] = []
     for line in output.splitlines():
         stripped = line.strip()
         prefixes = ("changed:", "failed:", "fatal:", "TASK [", "--- ", "+++ ", "+", "-")
-        if stripped.startswith(prefixes):
+        if stripped.startswith(prefixes) or SELF_UPDATE_MARKER in stripped:
             interesting.append(line)
     excerpt_src = "\n".join(interesting) if interesting else output
     if len(excerpt_src) > max_excerpt_chars:
@@ -101,7 +141,130 @@ def parse_ansible_summary(output: str, *, max_excerpt_chars: int = 1200) -> Diff
         ok=ok_total,
         failed=failed_total,
         excerpt=excerpt,
+        self_update_pending=self_update_pending,
     )
+
+
+def classify_changed_paths(
+    changed_paths: Iterable[str],
+    *,
+    available_services: Iterable[str] = (),
+    self_service: str | None = None,
+) -> CommitInspection:
+    """Map changed repo paths to deterministic `only` targets; fail safe on shared files."""
+    services_set = set(validate_only_targets(available_services))
+    suggested: set[str] = set()
+    has_shared = False
+    self_changed = False
+    saw_any = False
+
+    for raw_path in changed_paths:
+        path = raw_path.strip().lstrip("./")
+        if not path:
+            continue
+        saw_any = True
+        parts = path.split("/")
+        if len(parts) >= 2 and parts[0] == "services" and ONLY_TARGET_RE.match(parts[1]):
+            svc = parts[1]
+            if self_service and svc == self_service:
+                self_changed = True
+            else:
+                suggested.add(svc)
+        elif (
+            len(parts) >= 2
+            and parts[0] == "roles"
+            and ONLY_TARGET_RE.match(parts[1])
+            and (parts[1] in NAMED_ONLY_ROLES or parts[1] in services_set)
+        ):
+            role_name = parts[1]
+            if self_service and role_name == self_service:
+                self_changed = True
+            else:
+                suggested.add(role_name)
+        else:
+            has_shared = True
+
+    if not saw_any:
+        has_shared = True
+
+    return CommitInspection(
+        suggested_only=tuple(sorted(suggested)),
+        has_shared_changes=has_shared,
+        available_targets=tuple(sorted(services_set)),
+        self_service_changed=self_changed,
+    )
+
+
+async def inspect_commit_targets(
+    repo_url: str,
+    commit_sha: str,
+    *,
+    before_sha: str | None = None,
+    git_token: str | None = None,
+    self_service: str | None = None,
+) -> CommitInspection:
+    """Fetch commit read-only to discover available services and changed targets."""
+    pinned_sha = validate_commit_sha(commit_sha)
+    scratch = Path(tempfile.mkdtemp(prefix="surgat-inspect-"))
+    try:
+        await _run_git(["init", "-q"], cwd=scratch, git_token=git_token)
+        await _run_git(["remote", "add", "origin", repo_url], cwd=scratch, git_token=git_token)
+        try:
+            await _run_git(
+                ["fetch", "--depth", "1", "origin", pinned_sha],
+                cwd=scratch,
+                git_token=git_token,
+            )
+        except ExecutionError:
+            await _run_git(["fetch", "origin"], cwd=scratch, git_token=git_token)
+
+        # Discover services/*/service.yml at pinned_sha without checking out working tree
+        ls_tree = await _run_git(
+            ["ls-tree", "-r", "--name-only", pinned_sha, "services"],
+            cwd=scratch,
+            git_token=git_token,
+        )
+        available_services = {
+            parts[1]
+            for line in ls_tree.splitlines()
+            if len(parts := line.strip().split("/")) == 3
+            and parts[0] == "services"
+            and parts[2] == "service.yml"
+            and ONLY_TARGET_RE.match(parts[1])
+        }
+
+        changed_paths: list[str] = []
+        if before_sha and before_sha != "0" * 40:
+            clean_before = validate_commit_sha(before_sha)
+            try:
+                await _run_git(
+                    ["fetch", "--depth", "1", "origin", clean_before],
+                    cwd=scratch,
+                    git_token=git_token,
+                )
+                diff_out = await _run_git(
+                    ["diff", "--name-only", clean_before, pinned_sha],
+                    cwd=scratch,
+                    git_token=git_token,
+                )
+                changed_paths = [ln for ln in diff_out.splitlines() if ln.strip()]
+            except ExecutionError:
+                changed_paths = []
+        else:
+            diff_out = await _run_git(
+                ["diff-tree", "--no-commit-id", "--name-only", "-r", pinned_sha],
+                cwd=scratch,
+                git_token=git_token,
+            )
+            changed_paths = [ln for ln in diff_out.splitlines() if ln.strip()]
+
+        return classify_changed_paths(
+            changed_paths,
+            available_services=available_services,
+            self_service=self_service,
+        )
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _git_env(git_token: str | None) -> dict[str, str]:
@@ -233,6 +396,8 @@ async def execute_ansible_stage(
     ssh_cert_line: str,
     age_key: str,
     log_buffer: JobLogBuffer,
+    only: tuple[str, ...] = (),
+    skip_self: str | None = None,
     known_hosts_path: Path | None = None,
     git_token: str | None = None,
     timeout_seconds: float = 1200.0,
@@ -347,6 +512,15 @@ async def execute_ansible_stage(
             cmd.extend(["--check", "--diff"])
         cmd.extend(scope.extra_args)
 
+        normalized_only = validate_only_targets(only)
+        extra_vars: dict[str, object] = {}
+        if normalized_only:
+            extra_vars["only"] = list(normalized_only)
+        if skip_self:
+            extra_vars["skip_self"] = validate_only_targets([skip_self])[0]
+        if extra_vars:
+            cmd.extend(["-e", json.dumps(extra_vars, separators=(",", ":"))])
+
         child_env = {
             k: v
             for k, v in os.environ.items()
@@ -358,7 +532,8 @@ async def execute_ansible_stage(
         child_env["ANSIBLE_FORCE_COLOR"] = "0"
         child_env["PYTHONUNBUFFERED"] = "1"
 
-        log_buffer.append(f"[surgat] starting {stage.value} run")
+        only_label = ",".join(normalized_only) if normalized_only else "all"
+        log_buffer.append(f"[surgat] starting {stage.value} run (only={only_label})")
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             cwd=str(checkout_dir),

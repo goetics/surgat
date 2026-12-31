@@ -28,6 +28,8 @@ default_branch = "main"
 default_scope = "site"
 # Optional env var holding a read-only git fetch token (never stored in TOML)
 git_token_env = "SURGAT_GIT_TOKEN"
+# Optional service name that surgat will never self-update (warns when pending instead)
+# self_service = "surgat"
 
 [repo.scopes.site]
 playbook = "site.yml"

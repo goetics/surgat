@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -22,7 +23,13 @@ from surgat.crypto import (
     parse_openssh_ed25519_pubkey,
     verify_ssh_cert,
 )
-from surgat.executor import ExecutionResult, execute_ansible_stage, resolve_remote_ref
+from surgat.executor import (
+    CommitInspection,
+    ExecutionResult,
+    execute_ansible_stage,
+    inspect_commit_targets,
+    resolve_remote_ref,
+)
 from surgat.models import (
     JobLogBuffer,
     JobRecord,
@@ -30,6 +37,7 @@ from surgat.models import (
     Stage,
     StateTransitionError,
     StoredPasskey,
+    validate_only_targets,
 )
 from surgat.store import InMemoryJobStore, PersistentPasskeyStore
 from surgat.webauthn_gate import WebAuthnGate, WebAuthnGateError
@@ -37,6 +45,7 @@ from surgat.webhooks import NotificationClient, parse_forgejo_push, verify_forge
 
 ExecutorFn = Callable[..., Awaitable[ExecutionResult]]
 RefResolverFn = Callable[[str, str, str | None], Awaitable[tuple[str, str, str]]]
+CommitInspectorFn = Callable[..., Awaitable[CommitInspection]]
 AssertionVerifierFn = Callable[[dict[str, Any], bytes], StoredPasskey]
 
 
@@ -58,6 +67,7 @@ class _RegisterVerifyReq(BaseModel):
 class _ManualJobReq(BaseModel):
     scope: str | None = None
     ref: str | None = None
+    only: list[str] | None = None
 
 
 class _ApproveJobReq(BaseModel):
@@ -76,6 +86,7 @@ def _serialize_job(job: JobRecord, gate: WebAuthnGate | None = None) -> dict[str
             "ok": job.diff_summary.ok,
             "failed": job.diff_summary.failed,
             "excerpt": job.diff_summary.excerpt,
+            "self_update_pending": job.diff_summary.self_update_pending,
         }
 
     active_stage: dict[str, Any] | None = None
@@ -106,6 +117,10 @@ def _serialize_job(job: JobRecord, gate: WebAuthnGate | None = None) -> dict[str
         "repo": job.repo,
         "branch": job.branch,
         "scope": job.scope,
+        "only": list(job.only),
+        "suggested_only": list(job.suggested_only),
+        "has_shared_changes": job.has_shared_changes,
+        "available_targets": list(job.available_targets),
         "commit_sha": job.commit_sha,
         "commit_short": job.commit_sha[:8],
         "commit_message": job.commit_message,
@@ -133,6 +148,7 @@ def create_app(
     notifier: NotificationClient | None = None,
     executor: ExecutorFn | None = None,
     ref_resolver: RefResolverFn | None = None,
+    commit_inspector: CommitInspectorFn | None = None,
     assertion_verifier: AssertionVerifierFn | None = None,
     web_dir: Path | None = None,
     env: dict[str, str] | None = None,
@@ -163,6 +179,7 @@ def create_app(
     )
     exec_fn: ExecutorFn = executor or execute_ansible_stage
     resolve_fn: RefResolverFn = ref_resolver or _default_ref_resolver
+    inspect_fn: CommitInspectorFn = commit_inspector or inspect_commit_targets
     verify_assertion_fn: AssertionVerifierFn = assertion_verifier or gate.verify_assertion
 
     app = FastAPI(title="surgat", docs_url=None, redoc_url=None)
@@ -213,6 +230,7 @@ def create_app(
             "default_branch": config.repo.default_branch,
             "default_scope": config.repo.default_scope,
             "scopes": sorted(config.repo.scopes.keys()),
+            "self_service": config.repo.self_service,
             "cert_policy": {
                 "principal": cert_policy.principal,
                 "source_address": cert_policy.source_address,
@@ -292,6 +310,20 @@ def create_app(
 
             return JSONResponse(status_code=202, content={"ignored": True})
 
+        inspection = CommitInspection(
+            suggested_only=(),
+            has_shared_changes=True,
+            available_targets=(),
+        )
+        with contextlib.suppress(Exception):
+            inspection = await inspect_fn(
+                config.repo.url,
+                push_event.commit_sha,
+                before_sha=push_event.before_sha,
+                git_token=git_token,
+                self_service=config.repo.self_service,
+            )
+
         job, _superseded = await job_store.create_job(
             repo=push_event.repo,
             branch=push_event.branch,
@@ -299,6 +331,9 @@ def create_app(
             commit_sha=push_event.commit_sha,
             commit_message=push_event.commit_message,
             author=push_event.author,
+            suggested_only=inspection.suggested_only,
+            has_shared_changes=inspection.has_shared_changes,
+            available_targets=inspection.available_targets,
         )
         _spawn_background(notify_client.send("job.check_pending", job))
         from fastapi.responses import JSONResponse
@@ -309,6 +344,9 @@ def create_app(
                 "job_id": job.job_id,
                 "commit_sha": job.commit_sha,
                 "state": job.state.value,
+                "only": list(job.only),
+                "suggested_only": list(job.suggested_only),
+                "has_shared_changes": job.has_shared_changes,
                 "approve_url": f"{config.server.origin.rstrip('/')}/#/jobs/{job.job_id}",
             },
         )
@@ -328,6 +366,13 @@ def create_app(
                 status_code=400,
                 detail={"code": "unknown_scope", "message": f"unknown scope {scope!r}"},
             )
+        try:
+            validated_only = validate_only_targets(req.only)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400,
+                detail={"code": "invalid_only", "message": str(exc)},
+            ) from exc
         ref = req.ref or config.repo.default_branch
         try:
             sha, msg, author = await resolve_fn(config.repo.url, ref, git_token)
@@ -337,6 +382,20 @@ def create_app(
                 detail={"code": "git_resolve_failed", "message": str(exc)},
             ) from exc
 
+        inspection = CommitInspection(
+            suggested_only=(),
+            has_shared_changes=False,
+            available_targets=(),
+        )
+        with contextlib.suppress(Exception):
+            inspection = await inspect_fn(
+                config.repo.url,
+                sha,
+                before_sha=None,
+                git_token=git_token,
+                self_service=config.repo.self_service,
+            )
+
         job, _ = await job_store.create_job(
             repo=config.repo.name,
             branch=ref,
@@ -344,6 +403,10 @@ def create_app(
             commit_sha=sha,
             commit_message=msg,
             author=author,
+            only=validated_only,
+            suggested_only=inspection.suggested_only,
+            has_shared_changes=inspection.has_shared_changes,
+            available_targets=inspection.available_targets,
         )
         _spawn_background(notify_client.send("job.check_pending", job))
         return _serialize_job(job, gate)
@@ -442,6 +505,8 @@ def create_app(
                     ssh_cert_line=cert_str,
                     age_key=age_secret,
                     log_buffer=log_buf,
+                    only=rec.only,
+                    skip_self=config.repo.self_service,
                     known_hosts_path=config.ssh.known_hosts_path,
                     git_token=git_token,
                     timeout_seconds=float(config.server.run_timeout_seconds),

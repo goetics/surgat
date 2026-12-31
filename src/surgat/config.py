@@ -11,6 +11,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from surgat.crypto import CertPolicy, parse_openssh_ed25519_pubkey
+from surgat.models import validate_only_targets
 
 
 class ServerConfig(BaseModel):
@@ -71,6 +72,7 @@ class RepoConfig(BaseModel):
     default_scope: str = "site"
     scopes: dict[str, ScopeConfig] = Field(min_length=1)
     git_token_env: str | None = None
+    self_service: str | None = None
 
     @field_validator("scopes")
     @classmethod
@@ -78,6 +80,14 @@ class RepoConfig(BaseModel):
         if not v:
             raise ValueError("at least one repo scope must be configured")
         return v
+
+    @field_validator("self_service")
+    @classmethod
+    def _validate_self_service(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        validated = validate_only_targets([v])
+        return validated[0] if validated else None
 
 
 class WebhookConfig(BaseModel):

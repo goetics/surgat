@@ -34,6 +34,7 @@
         <div class="row">
           <select id="trigger-scope"></select>
           <input id="trigger-ref" type="text" placeholder="branch / ref (default main)" />
+          <input id="trigger-only" type="text" placeholder="only targets (comma-separated, optional)" />
           <button id="btn-trigger" type="button">Fetch &amp; Pin Commit</button>
         </div>
         <pre id="trigger-status" class="status" hidden></pre>
@@ -45,6 +46,14 @@
           <span id="detail-state" class="badge">PENDING_CHECK</span>
         </div>
         <p id="detail-meta" class="muted"></p>
+
+        <div id="detail-self-update-warn" class="warn-banner" hidden></div>
+
+        <div id="detail-only-box" class="only-box" hidden>
+          <p id="detail-only-note" class="muted"></p>
+          <div id="detail-only-actions" class="row"></div>
+          <div id="detail-only-chips" class="chips"></div>
+        </div>
 
         <div id="detail-diff-box" hidden>
           <h3>Stage 1 Plan Diff</h3>

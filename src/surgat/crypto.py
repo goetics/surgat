@@ -231,16 +231,29 @@ def derive_smoke_challenge(session_id: str, pubkey_ssh: str, nonce: str) -> byte
     return _derive_length_prefixed_sha256("surgat:v1:smoke", session_id, pubkey_ssh, nonce)
 
 
+def _bind_scope_and_only(scope: str, only: tuple[str, ...] = ()) -> str:
+    if not only:
+        return scope
+    return f"{scope}|only={','.join(only)}"
+
+
 def derive_check_challenge(
     job_id: str,
     commit_sha: str,
     scope: str,
     pubkey_ssh: str,
     nonce: str,
+    *,
+    only: tuple[str, ...] = (),
 ) -> bytes:
-    """Derive Stage 1 (check) challenge bound to (job_id, commit_sha, scope, pubkey_1, nonce)."""
+    """Derive Stage 1 challenge bound to (job_id, commit_sha, scope, only, pubkey, nonce)."""
     return _derive_length_prefixed_sha256(
-        "surgat:v1:check", job_id, commit_sha, scope, pubkey_ssh, nonce
+        "surgat:v1:check",
+        job_id,
+        commit_sha,
+        _bind_scope_and_only(scope, only),
+        pubkey_ssh,
+        nonce,
     )
 
 
@@ -251,10 +264,18 @@ def derive_apply_challenge(
     plan_hash: str,
     pubkey_ssh: str,
     nonce: str,
+    *,
+    only: tuple[str, ...] = (),
 ) -> bytes:
-    """Derive Stage 2 (apply) challenge bound to (job_id, commit_sha, scope, plan_hash, pubkey)."""
+    """Derive Stage 2 challenge bound to (job_id, commit_sha, scope, only, plan_hash, pubkey)."""
     return _derive_length_prefixed_sha256(
-        "surgat:v1:apply", job_id, commit_sha, scope, plan_hash, pubkey_ssh, nonce
+        "surgat:v1:apply",
+        job_id,
+        commit_sha,
+        _bind_scope_and_only(scope, only),
+        plan_hash,
+        pubkey_ssh,
+        nonce,
     )
 
 
@@ -270,10 +291,17 @@ def normalize_diff(raw_diff: str) -> str:
     return "\n".join(lines).strip()
 
 
-def compute_plan_hash(commit_sha: str, scope: str, raw_diff: str) -> str:
-    """Compute canonical plan_hash = sha256(commit_sha || '\\n' || scope || '\\n' || diff)."""
+def compute_plan_hash(
+    commit_sha: str,
+    scope: str,
+    raw_diff: str,
+    *,
+    only: tuple[str, ...] = (),
+) -> str:
+    """Compute canonical plan_hash bound to (commit_sha, scope, only, normalized_diff)."""
     normalized = normalize_diff(raw_diff)
-    digest = hashlib.sha256(f"{commit_sha}\n{scope}\n{normalized}".encode()).hexdigest()
+    bound_scope = _bind_scope_and_only(scope, only)
+    digest = hashlib.sha256(f"{commit_sha}\n{bound_scope}\n{normalized}".encode()).hexdigest()
     return f"sha256:{digest}"
 
 

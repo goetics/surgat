@@ -81,18 +81,135 @@ function attachStream(jobId) {
   };
 }
 
+function parseOnlyInput(raw) {
+  return raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+async function repinJobWithOnly(job, onlyList) {
+  $("approve-msg").hidden = false;
+  $("approve-msg").textContent = "Creating target-bound job…";
+  try {
+    const nextJob = await apiJson("/api/jobs", {
+      method: "POST",
+      body: JSON.stringify({
+        scope: job.scope,
+        ref: job.commit_sha,
+        only: onlyList,
+      }),
+    });
+    $("approve-msg").hidden = true;
+    await refreshJobs();
+    await loadJobDetail(nextJob.job_id, true);
+  } catch (err) {
+    $("approve-msg").textContent = `Target update failed: ${err.message}`;
+  }
+}
+
+function renderOnlyControls(job) {
+  const box = $("detail-only-box");
+  const note = $("detail-only-note");
+  const actions = $("detail-only-actions");
+  const chips = $("detail-only-chips");
+  actions.innerHTML = "";
+  chips.innerHTML = "";
+
+  if (job.state !== "PENDING_CHECK") {
+    box.hidden = true;
+    return;
+  }
+
+  const currentOnly = job.only ?? [];
+  const suggested = job.suggested_only ?? [];
+  const available = job.available_targets ?? [];
+  if (!currentOnly.length && !suggested.length && !available.length) {
+    box.hidden = true;
+    return;
+  }
+
+  box.hidden = false;
+  const activeLabel = currentOnly.length ? currentOnly.join(", ") : "full scope (all)";
+  let noteText = `Targets: ${activeLabel}`;
+  if (job.has_shared_changes) {
+    noteText += " — shared files changed; full scope recommended.";
+  } else if (suggested.length) {
+    noteText += ` — changed in push: ${suggested.join(", ")}.`;
+  }
+  note.textContent = noteText;
+
+  if (suggested.length && JSON.stringify(currentOnly) !== JSON.stringify(suggested)) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "secondary";
+    btn.textContent = `Run Only Changed (${suggested.join(", ")})`;
+    btn.addEventListener("click", () => repinJobWithOnly(job, suggested));
+    actions.appendChild(btn);
+  }
+
+  if (currentOnly.length) {
+    const btnFull = document.createElement("button");
+    btnFull.type = "button";
+    btnFull.className = "secondary";
+    btnFull.textContent = "Switch to Full Scope";
+    btnFull.addEventListener("click", () => repinJobWithOnly(job, []));
+    actions.appendChild(btnFull);
+  }
+
+  if (available.length) {
+    const selected = new Set(currentOnly);
+    for (const target of available) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "chip" + (selected.has(target) ? " selected" : "");
+      chip.textContent = target;
+      chip.addEventListener("click", () => {
+        if (selected.has(target)) {
+          selected.delete(target);
+          chip.classList.remove("selected");
+        } else {
+          selected.add(target);
+          chip.classList.add("selected");
+        }
+      });
+      chips.appendChild(chip);
+    }
+    const applyBtn = document.createElement("button");
+    applyBtn.type = "button";
+    applyBtn.className = "secondary";
+    applyBtn.textContent = "Pin Selected Targets";
+    applyBtn.addEventListener("click", () => repinJobWithOnly(job, Array.from(selected).sort()));
+    actions.appendChild(applyBtn);
+  }
+}
+
 async function loadJobDetail(jobId, reattachStream = true) {
   selectedJobId = jobId;
   window.location.hash = `#/jobs/${jobId}`;
   try {
     const job = await apiJson(`/api/jobs/${encodeURIComponent(jobId)}`);
     $("job-detail-card").hidden = false;
-    $("detail-title").textContent = `${job.scope} @ ${job.commit_short}`;
+    const onlySuffix = job.only && job.only.length ? ` [only=${job.only.join(",")}]` : "";
+    $("detail-title").textContent = `${job.scope}${onlySuffix} @ ${job.commit_short}`;
     $("detail-state").textContent = job.state;
     $("detail-meta").textContent =
       `Job ${job.job_id} | ${job.repo} (${job.branch}) | ${job.author || "operator"}\n` +
       `${job.commit_message || "(no commit message)"}` +
       (job.error ? `\nError: ${job.error}` : "");
+
+    const warnBanner = $("detail-self-update-warn");
+    if (job.diff_summary && job.diff_summary.self_update_pending) {
+      const selfSvc = (publicConfig && publicConfig.self_service) || "surgat";
+      warnBanner.hidden = false;
+      warnBanner.textContent =
+        `Pending self-update for '${selfSvc}' was skipped. ` +
+        `Apply from dev: ansible-playbook site.yml -l nas -e only=${selfSvc}`;
+    } else {
+      warnBanner.hidden = true;
+    }
+
+    renderOnlyControls(job);
 
     if (job.diff_summary) {
       $("detail-diff-box").hidden = false;
@@ -140,7 +257,8 @@ async function refreshJobs() {
 
       const left = document.createElement("span");
       const strong = document.createElement("strong");
-      strong.textContent = job.scope;
+      const onlyBadge = job.only && job.only.length ? ` [${job.only.join(",")}]` : "";
+      strong.textContent = `${job.scope}${onlyBadge}`;
       const code = document.createElement("code");
       code.textContent = job.commit_short;
       left.append(
@@ -169,11 +287,13 @@ $("btn-trigger").addEventListener("click", async () => {
   $("trigger-status").hidden = false;
   $("trigger-status").textContent = "Fetching remote ref…";
   try {
+    const onlyList = parseOnlyInput($("trigger-only").value);
     const job = await apiJson("/api/jobs", {
       method: "POST",
       body: JSON.stringify({
         scope: $("trigger-scope").value,
         ref: $("trigger-ref").value.trim() || null,
+        only: onlyList.length ? onlyList : null,
       }),
     });
     $("trigger-status").textContent = `Created job ${job.job_id} pinned to ${job.commit_short}`;

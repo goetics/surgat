@@ -27,6 +27,7 @@ class ForgejoPushEvent:
     commit_sha: str
     commit_message: str
     author: str
+    before_sha: str | None = None
 
 
 def verify_forgejo_signature(
@@ -61,6 +62,14 @@ def parse_forgejo_push(
         return None
     commit_sha = validate_commit_sha(after)
 
+    raw_before = str(payload.get("before", "")).strip().lower()
+    before_sha: str | None = None
+    if raw_before and raw_before != "0" * 40:
+        try:
+            before_sha = validate_commit_sha(raw_before)
+        except ValueError:
+            before_sha = None
+
     repo_obj = payload.get("repository")
     repo_name = (
         str(repo_obj.get("full_name", default_repo_name))
@@ -88,6 +97,7 @@ def parse_forgejo_push(
         commit_sha=commit_sha,
         commit_message=message,
         author=author,
+        before_sha=before_sha,
     )
 
 
@@ -113,6 +123,7 @@ def build_notification_payload(
             "ok": job.diff_summary.ok,
             "failed": job.diff_summary.failed,
             "excerpt": job.diff_summary.excerpt,
+            "self_update_pending": job.diff_summary.self_update_pending,
         }
     return {
         "event": event,
@@ -120,6 +131,9 @@ def build_notification_payload(
         "repo": job.repo,
         "branch": job.branch,
         "scope": job.scope,
+        "only": list(job.only),
+        "suggested_only": list(job.suggested_only),
+        "has_shared_changes": job.has_shared_changes,
         "commit_sha": job.commit_sha,
         "commit_short": job.commit_sha[:8],
         "commit_message": job.commit_message,

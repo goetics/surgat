@@ -29,6 +29,7 @@ from surgat.models import (
     StateTransitionError,
     StoredPasskey,
     validate_commit_sha,
+    validate_only_targets,
 )
 
 
@@ -221,10 +222,17 @@ class InMemoryJobStore:
         commit_sha: str,
         commit_message: str = "",
         author: str = "",
+        only: tuple[str, ...] = (),
+        suggested_only: tuple[str, ...] = (),
+        has_shared_changes: bool = False,
+        available_targets: tuple[str, ...] = (),
         now: float | None = None,
     ) -> tuple[JobRecord, list[JobRecord]]:
         """Create a PENDING_CHECK job and supersede any prior PENDING_CHECK for (repo, scope)."""
         pinned_sha = validate_commit_sha(commit_sha)
+        normalized_only = validate_only_targets(only)
+        normalized_suggested = validate_only_targets(suggested_only)
+        normalized_available = validate_only_targets(available_targets)
         current = self._now(now)
         superseded: list[JobRecord] = []
 
@@ -242,7 +250,7 @@ class InMemoryJobStore:
             nonce = secrets.token_urlsafe(16)
             keypair = generate_ephemeral_ed25519()
             challenge = derive_check_challenge(
-                job_id, pinned_sha, scope, keypair.public_key_ssh, nonce
+                job_id, pinned_sha, scope, keypair.public_key_ssh, nonce, only=normalized_only
             )
             record = JobRecord(
                 job_id=job_id,
@@ -255,6 +263,10 @@ class InMemoryJobStore:
                 state=JobState.PENDING_CHECK,
                 created_at=current,
                 updated_at=current,
+                only=normalized_only,
+                suggested_only=normalized_suggested,
+                has_shared_changes=has_shared_changes,
+                available_targets=normalized_available,
                 active_challenge=StageChallenge(
                     stage=Stage.CHECK,
                     nonce=nonce,
@@ -363,7 +375,7 @@ class InMemoryJobStore:
             if rt is None:
                 raise KeyError(f"unknown job {job_id!r}")
             rec = rt.record
-            plan_hash = compute_plan_hash(rec.commit_sha, rec.scope, raw_diff)
+            plan_hash = compute_plan_hash(rec.commit_sha, rec.scope, raw_diff, only=rec.only)
 
             nonce = secrets.token_urlsafe(16)
             keypair_2 = generate_ephemeral_ed25519()
@@ -374,6 +386,7 @@ class InMemoryJobStore:
                 plan_hash,
                 keypair_2.public_key_ssh,
                 nonce,
+                only=rec.only,
             )
 
             rec.transition(JobState.AWAITING_APPLY, now=current)
