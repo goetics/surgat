@@ -171,6 +171,16 @@ class JobLogBuffer:
     def unsubscribe(self, q: asyncio.Queue[LogEvent | None]) -> None:
         self._subscribers.discard(q)
 
+    def read_logs(self, *, since: int = 0, tail: int = 300) -> tuple[list[str], int, bool, bool]:
+        """Return bounded log lines since a cursor for incremental JSON polling."""
+        log_events = [ev for ev in self._events if ev.event == "log" and ev.seq > since]
+        next_seq = self._next_seq - 1
+        truncated = since == 0 and next_seq > len(self._events)
+        if since == 0 and len(log_events) > tail:
+            log_events = log_events[-tail:]
+            truncated = True
+        return [ev.data for ev in log_events], next_seq, truncated, self._closed
+
 
 def validate_commit_sha(commit_sha: str) -> str:
     """Validate that commit_sha is an exact 40-char lowercase hex SHA."""

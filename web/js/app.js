@@ -3,7 +3,7 @@ import {
   parseOpenSSHEd25519PrivateKey,
   signOpenSSHEd25519Cert,
 } from "./ssh_cert.js";
-import { createLogStreamController } from "./stream.js";
+import { createLogPoller } from "./stream.js";
 import { clearVault, getVaultMetadata, unwrapVault, wrapVault } from "./vault.js";
 import { authenticatePasskey, registerPasskey } from "./webauthn.js";
 
@@ -56,13 +56,16 @@ function closeStream() {
   activeStream = null;
 }
 
-function attachStream(jobId) {
+function attachStream(jobId, initialState = null) {
   closeStream();
   const box = $("detail-logs");
-  box.textContent = "";
+  box.textContent = "Waiting for output…";
   let initialRender = true;
-  const stream = createLogStreamController({
-    url: `/api/jobs/${encodeURIComponent(jobId)}/stream`,
+  const stream = createLogPoller({
+    url: `/api/jobs/${encodeURIComponent(jobId)}/logs`,
+    maxLines: 300,
+    intervalMs: 1000,
+    initialState,
     onRender(text) {
       const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight <= 32;
       box.textContent = text;
@@ -236,7 +239,7 @@ async function loadJobDetail(jobId, reattachStream = true) {
     }
 
     if (reattachStream) {
-      attachStream(jobId);
+      attachStream(jobId, job.state);
     }
   } catch (err) {
     if (reqSeq !== detailRequestSeq || selectedJobId !== jobId) return;

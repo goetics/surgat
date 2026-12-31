@@ -550,6 +550,30 @@ def create_app(
         _spawn_background(_run_stage(keypair, ssh_cert_line, age_key, rt.logs))
         return {"job_id": rec.job_id, "state": rec.state.value}
 
+    @app.get("/api/jobs/{job_id}/logs")
+    async def get_job_logs(
+        job_id: str,
+        since: int = 0,
+        tail: int = 300,
+    ) -> dict[str, Any]:
+        rt = job_store.get_runtime(job_id)
+        if rt is None:
+            raise HTTPException(status_code=404, detail="job not found")
+        clamped_since = max(0, since)
+        clamped_tail = max(1, min(tail, 5000))
+        lines, next_seq, truncated, closed = rt.logs.read_logs(
+            since=clamped_since,
+            tail=clamped_tail,
+        )
+        return {
+            "job_id": rt.record.job_id,
+            "state": rt.record.state.value,
+            "closed": closed,
+            "next_seq": next_seq,
+            "truncated": truncated,
+            "lines": lines,
+        }
+
     @app.get("/api/jobs/{job_id}/stream")
     async def stream_job_logs(
         job_id: str,

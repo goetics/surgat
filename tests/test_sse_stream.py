@@ -447,19 +447,14 @@ def test_terminal_state_closes_when_callback_throws() -> None:
 def test_app_imports_stream_controller() -> None:
     app = (WEB / "js/app.js").read_text(encoding="utf-8")
     assert re.search(
-        r"""import\s*\{[^}]*\bcreateLogStreamController\b[^}]*\}\s*from\s*['"]\./stream\.js['"]""",
+        r"""import\s*\{[^}]*\bcreateLogPoller\b[^}]*\}\s*from\s*['"]\./stream\.js['"]""",
         app,
     )
+    assert "new EventSource" not in app
 
 
 def test_app_avoids_per_line_dom_append_in_log_listener() -> None:
     app = (WEB / "js/app.js").read_text(encoding="utf-8")
-    log_listeners = re.findall(
-        r"""\.addEventListener\s*\(\s*['"]log['"]\s*,\s*(.*?)\}\s*\)""",
-        app,
-        flags=re.DOTALL,
-    )
-    assert not any(re.search(r"\btextContent\s*\+=", listener) for listener in log_listeners)
     assert "textContent +=" not in app
 
 
@@ -473,3 +468,132 @@ def test_service_worker_caches_stream_module() -> None:
 def test_service_worker_uses_updated_cache_name() -> None:
     worker = (WEB / "sw.js").read_text(encoding="utf-8")
     assert "surgat-shell-v2" not in worker
+    assert "surgat-shell-v3" not in worker
+
+
+def test_logs_endpoint_returns_bounded_tail_and_incremental_since(
+    stream_job: tuple[FastAPI, JobRuntime],
+) -> None:
+    import httpx
+
+    app, rt = stream_job
+    job_id = rt.record.job_id
+
+    async def run() -> None:
+        for i in range(10):
+            rt.logs.append(f"line-{i}")
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            r404 = await client.get("/api/jobs/nonexistent/logs")
+            assert r404.status_code == 404
+
+            r1 = await client.get(f"/api/jobs/{job_id}/logs", params={"since": 0, "tail": 4})
+            assert r1.status_code == 200
+            d1 = r1.json()
+            assert d1["lines"] == ["line-6", "line-7", "line-8", "line-9"]
+            assert d1["truncated"] is True
+            assert d1["closed"] is False
+            cursor = d1["next_seq"]
+
+            rt.logs.append("line-10")
+            rt.logs.close()
+            r2 = await client.get(f"/api/jobs/{job_id}/logs", params={"since": cursor, "tail": 4})
+            assert r2.status_code == 200
+            d2 = r2.json()
+            assert d2["lines"] == ["line-10"]
+            assert d2["truncated"] is False
+            assert d2["closed"] is True
+            assert d2["next_seq"] > cursor
+
+    asyncio.run(run())
+
+
+def test_log_poller_polls_incrementally_pauses_when_hidden_and_stops_on_close() -> None:
+    script = f"""
+import assert from "node:assert/strict";
+import {{ createLogPoller }} from {json.dumps(str((WEB / "js/stream.js").resolve()))};
+
+const requests = [];
+const renders = [];
+const states = [];
+const closes = [];
+const timers = new Map();
+let nextTimerId = 1;
+
+const responses = [
+  {{ state: "CHECKING", closed: false, next_seq: 100, truncated: true, lines: ["a", "b"] }},
+  {{ state: "AWAITING_APPLY", closed: false, next_seq: 102, truncated: false, lines: ["c"] }},
+  {{ state: "DONE", closed: true, next_seq: 103, truncated: false, lines: ["d"] }},
+];
+let idx = 0;
+
+const docListeners = new Map();
+const fakeDoc = {{
+  visibilityState: "visible",
+  addEventListener: (ev, fn) => docListeners.set(ev, fn),
+  removeEventListener: (ev) => docListeners.delete(ev),
+}};
+
+const poller = createLogPoller({{
+  url: "/api/jobs/j1/logs",
+  maxLines: 3,
+  intervalMs: 1000,
+  initialState: "CHECKING",
+  doc: fakeDoc,
+  fetchFn: async (u) => {{
+    requests.push(u);
+    const body = responses[idx++];
+    return {{ ok: true, status: 200, json: async () => body }};
+  }},
+  setTimer: (fn, ms) => {{
+    const id = nextTimerId++;
+    timers.set(id, {{ fn, ms }});
+    return id;
+  }},
+  clearTimer: (id) => timers.delete(id),
+  onRender: (text, meta) => renders.push({{ text, meta }}),
+  onState: (s) => states.push(s),
+  onClose: (byEnd) => closes.push(byEnd),
+}});
+
+await new Promise((r) => setTimeout(r, 10));
+assert.equal(requests[0], "/api/jobs/j1/logs?since=0&tail=3");
+assert.equal(renders.length, 1);
+assert.equal(renders[0].meta.truncated, true);
+assert.equal(states.length, 0);
+assert.equal(timers.size, 1);
+
+// Hide document -> cancels scheduled timer
+fakeDoc.visibilityState = "hidden";
+docListeners.get("visibilitychange")();
+assert.equal(timers.size, 0);
+
+// Show document -> immediately polls with since=100
+fakeDoc.visibilityState = "visible";
+docListeners.get("visibilitychange")();
+await new Promise((r) => setTimeout(r, 10));
+assert.equal(requests[1], "/api/jobs/j1/logs?since=100&tail=3");
+assert.deepEqual(states, [{{ state: "AWAITING_APPLY" }}]);
+assert.equal(poller.isClosed(), false);
+
+// Trigger next timer -> receives DONE + closed=true -> stops polling
+const [[tid, t]] = Array.from(timers.entries());
+timers.delete(tid);
+t.fn();
+await new Promise((r) => setTimeout(r, 10));
+assert.equal(requests[2], "/api/jobs/j1/logs?since=102&tail=3");
+assert.equal(renders[2].meta.retainedLines, 3);
+assert.deepEqual(states, [{{ state: "AWAITING_APPLY" }}, {{ state: "DONE" }}]);
+assert.equal(poller.isClosed(), true);
+assert.deepEqual(closes, [true]);
+assert.equal(timers.size, 0);
+assert.equal(docListeners.size, 0);
+"""
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"

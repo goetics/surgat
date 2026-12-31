@@ -1,5 +1,5 @@
 // Minimal app-shell service worker; strictly bypasses /api/* and /webhooks/*.
-const CACHE_NAME = "surgat-shell-v3";
+const CACHE_NAME = "surgat-shell-v4";
 const SHELL_ASSETS = [
   "/",
   "/index.html",
